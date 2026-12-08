@@ -178,11 +178,20 @@ end
 -- The game wants window w up (the table started, someone rolled...). Each table
 -- opens its window by itself once; if you close it after that, only your own turn
 -- (ClientUI:TurnPop) or you brings it back. Open() itself always shows.
+-- In combat the window stays shut and the red card (ClientUI:TurnAlert) offers
+-- it instead (g.combatSkipped), so a table never lands on you mid-fight.
+function C.InCombat()
+	return InCombatLockdown and InCombatLockdown() and true or false
+end
 function C:AutoOpen(w)
 	local g = self.game
 	if w == ns.DiceUI and g and g.type == "slots" and ns.SlotsUI then w = ns.SlotsUI end
 	w:Build()
 	if g and g.autoOpened and not w.frame:IsShown() then return end
+	if not w.frame:IsShown() and C.InCombat() then
+		if g then g.autoOpened = true; g.combatSkipped = true end
+		return
+	end
 	if g then g.autoOpened = true end
 	w:Open()
 end
@@ -251,6 +260,7 @@ end
 ---------------------------------------------------------------------------
 -- Table windows: hide now, or a few seconds after the table finishes
 function C:HideTables()
+	if self.game then self.game.combatSkipped = nil end -- the table's over: no card for it
 	for _, w in ipairs({ ns.DiceUI, ns.HandUI, ns.CardUI, ns.HoldemUI, ns.SlotsUI, ns.BlitzUI }) do
 		if w and w.frame and w.frame:IsShown() then w.frame:Hide() end
 	end
@@ -608,6 +618,7 @@ function C:Rebuild(id, parts)
 		id = id, type = m[2], wager = tonumber(m[3]) or 0, param = tonumber(m[4]) or 0, hands = tonumber(m[5]) or 1,
 		route = m[6] ~= "" and m[6] or nil, players = ns.List(m[7]),
 		phase = "reveal", watching = true, review = true,
+		shuffle = m[10] == "1" or nil, -- turn order from the seed (3.30+)
 	}
 	local cm = parts[2]
 	if cm and cm[1] == "CMTS" then g.commits = ns.List(cm[3], true) end
@@ -757,6 +768,8 @@ H.LOCK = function(sender, f)
 	end
 	local g = C.game
 	if not (g and g.id == id and g.phase == "open") then refresh() return end
+	-- field 8: the turn order is drawn from the sealed rolls (Games.TurnOrder)
+	g.shuffle = f[8] == "1" or nil
 	if g.watching then
 		g.type, g.wager, g.param = f[3], tonumber(f[4]), tonumber(f[5])
 		g.hands = tonumber(f[7]) or g.hands or 1
@@ -928,6 +941,14 @@ end
 
 C.ROLL_DELAY = 1.2 -- the die spins this long before your number lands
 
+-- Your own roll or spin, in chat when its table window is shut (you took it from
+-- the red card, e.g. in combat), so you still see what you got
+function C:TellIfHidden(text)
+	local w = ns.ClientUI and ns.ClientUI.WindowFor and ns.ClientUI.WindowFor(self.game)
+	if w and w.frame and w.frame:IsShown() then return end
+	ns.Notify(text)
+end
+
 -- A player's first-round roll lands (High Roll / High-Low)
 function C:LandPlayer(g, p)
 	local d = g.dice
@@ -937,6 +958,7 @@ function C:LandPlayer(g, p)
 		if r.p == p and not r.tie then
 			d.landed[i] = true
 			if p == ns.me and ns.DiceUI then ns.DiceUI:Land(r.r, r.max) end
+			if p == ns.me and not g.watching then C:TellIfHidden(("You rolled |cffffd100%d|r (1-%d)."):format(r.r, r.max)) end
 		end
 	end
 	refresh()
@@ -988,6 +1010,8 @@ function C:Spin()
 	local t = ns.SlotsUI and ns.SlotsUI:SpinMine(k) or 0
 	C_Timer.After(t, function()
 		if self.game ~= g then return end
+		local sp = g.result and g.result.slots and g.result.slots.spins[ns.me]
+		if sp and sp[k] then C:TellIfHidden(("Spin %d of 3: |cffffd100%s|r."):format(k, select(2, ns.Games.Slots.Eval(sp[k])))) end
 		sl.busy = false
 		sl.deadline = GetTime() + C.AUTO_SPIN
 		C:SlotsCheck(g)
@@ -1134,6 +1158,12 @@ H.DRR = function(sender, f)
 	if not k or k <= d.shown then return end
 	d.shown, d.turn, d.waiting = k, nil, nil
 	local t = ns.DiceUI and ns.DiceUI:ShowRoll(k) or 0
+	local r = d.rolls[k]
+	if r and r.p == ns.me and not g.watching then
+		C_Timer.After(t, function()
+			if C.game == g then C:TellIfHidden(("You rolled |cffffd100%d|r (1-%d)%s"):format(r.r, r.max, r.r == 1 and " - |cffff6161a 1!|r" or ".")) end
+		end)
+	end
 	if k >= #d.rolls then C_Timer.After(t, function() C:FinishDice(g) end) end
 	g.touched = GetTime()
 	refresh()
@@ -1242,18 +1272,36 @@ H.CLOSE = function(sender, f)
 	refresh()
 end
 
+-- ABORT^id^reason[^void] : the table is off. "void" (3.30): the house stopped it
+-- in the middle of play and nothing goes on the ledger, even if a result had
+-- already come in - forget it.
 H.ABORT = function(sender, f)
+	local void = f[4] == "void"
 	local tr = C.tables[f[2]]
 	if tr then
 		C:SetTableStatus(tr, "cancelled")
 		if f[3] and f[3] ~= "" then tr.reason = f[3] end
+		if void then tr.status, tr.summary, tr.delta, tr.game = "cancelled", f[3], nil, nil end
 	end
 	C.lobby[f[2]] = nil
 	if ns.ClientUI.HideToast then ns.ClientUI:HideToast(f[2]) end
+	if void then
+		local mine = C:MyGames()
+		for i = #mine, 1, -1 do if mine[i].id == f[2] then table.remove(mine, i) end end
+	end
 	local g = C.game
-	if g and g.id == f[2] and g.phase ~= "done" and g.phase ~= "aborted" then
+	if g and g.id == f[2] and g.phase ~= "aborted" and (void or g.phase ~= "done") then
 		g.phase = "aborted"
-		ns.Notify("The house cancelled the table" .. ((f[3] and f[3] ~= "") and (": " .. f[3]) or "."))
+		if void then
+			g.voided, g.delta, g.combatSkipped = true, nil, nil
+			g.awaitRoll, g.awaitCall = false, false
+			if g.dice then g.dice.done, g.dice.turn, g.dice.waiting = true, nil, nil end
+			if g.sl then g.sl.final = true end
+			ns.Notify("|cffff6161The house voided the table|r - nothing goes on the ledger for it.")
+			C_Timer.After(2 + math.random() * 3, function() C:RequestLedger(true) end)
+		else
+			ns.Notify("The house cancelled the table" .. ((f[3] and f[3] ~= "") and (": " .. f[3]) or "."))
+		end
 		C:CloseTableSoon(g)
 	end
 	refresh()

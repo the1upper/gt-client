@@ -277,7 +277,7 @@ function UI:Refresh()
 
 	-- status line
 	local sub
-	if g.phase == "aborted" then sub = "|cffff6161Table cancelled.|r"
+	if g.phase == "aborted" then sub = g.voided and "|cffff6161Table voided by the house - nothing goes on the ledger.|r" or "|cffff6161Table cancelled.|r"
 	elseif not c.yd then sub = "Waiting for the dice..."
 	elseif c.phase == "roll" and m then
 		if m.stood then sub = "You're standing. Waiting for the others..."

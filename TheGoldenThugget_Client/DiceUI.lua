@@ -380,7 +380,7 @@ function UI:Refresh()
 
 	-- status line
 	local sub
-	if g.phase == "aborted" then sub = "|cffff6161Table cancelled.|r"
+	if g.phase == "aborted" then sub = g.voided and "|cffff6161Table voided by the house - nothing goes on the ledger.|r" or "|cffff6161Table cancelled.|r"
 	elseif g.awaitRoll then sub = "|cffd9b545Your roll!|r  Click ROLL."
 	elseif g.phase == "open" then sub = "Waiting for the house to start..."
 	elseif g.phase == "commit" then sub = "Sealing rolls..."
@@ -477,7 +477,7 @@ function UI:Refresh()
 
 	-- result banner (after the last number lands)
 	local res = g.result
-	if res and d and (d.done or (g.type ~= "deathroll" and g.type ~= "coinflip" and not self.animating and self.revealed >= #rolls)) then
+	if res and d and not g.voided and (d.done or (g.type ~= "deathroll" and g.type ~= "coinflip" and not self.animating and self.revealed >= #rolls)) then
 		local delta = ns.IndexOf(g.players, ns.me) and not g.watching and (g.delta or 0) or nil
 		self.banner:SetText((res.summary or "") .. (delta and delta ~= 0 and ("   You " .. ns.WonLost(delta)) or ""))
 		-- each player's result next to their (first) roll; winners lit gold, losers dimmed

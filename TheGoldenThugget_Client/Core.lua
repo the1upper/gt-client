@@ -19,10 +19,10 @@ end
 ns.name = addonName
 ns.isHostBuild = addonName:find("_Host", 1, true) ~= nil
 ns.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
-ns.version = "3.29.1"
+ns.version = "3.30.0"
 -- Protocol version: bumped whenever clients and the house must match.
 -- The house refuses clients below its minimum and tells them to update.
-ns.PROTO = 18 -- 18: Everyone tables, secrets whispered to the house; 17: test tables (TEST tag, nothing on the ledger); 8: spectators, live table listings; 9: Texas Hold'em; 10: multi-player Death Roll, High-Low coin; 11: Coin Flip; 12: knockout Acey-Deucey; 13: Acey no-call is out; 14: Battle Slots; 15: double or nothing; 16: 31 Blitz
+ns.PROTO = 19 -- 19: the house can void a table mid-game (ABORT^id^reason^void), Death Roll turn order from the seed (LOCK field 8); 18: Everyone tables, secrets whispered to the house; 17: test tables (TEST tag, nothing on the ledger); 8: spectators, live table listings; 9: Texas Hold'em; 10: multi-player Death Roll, High-Low coin; 11: Coin Flip; 12: knockout Acey-Deucey; 13: Acey no-call is out; 14: Battle Slots; 15: double or nothing; 16: 31 Blitz
 _G.GoldenThugget = ns
 
 local floor, abs = math.floor, math.abs

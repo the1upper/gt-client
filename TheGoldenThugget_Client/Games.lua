@@ -45,6 +45,26 @@ function G.Rand(seed, key, max)
 	return (n % max) + 1
 end
 
+-- A turn order shuffled by the shared seed (Fisher-Yates), so nobody - the house
+-- included - knows who goes first until every sealed roll is open, and anyone can
+-- check it afterwards. Returns a new list; the original is left alone.
+function G.Shuffle(list, seed, tag)
+	local t = {}
+	for i, v in ipairs(list) do t[i] = v end
+	for i = #t, 2, -1 do
+		local j = G.Rand(seed, tag .. ":" .. i, i)
+		t[i], t[j] = t[j], t[i]
+	end
+	return t
+end
+
+-- Death Roll's turn order: shuffled from the seed on tables that say so (g.shuffle,
+-- 3.30 and later); older tables in history kept the order players joined.
+function G.TurnOrder(g, seed)
+	if g.shuffle then return G.Shuffle(g.players, seed, "order") end
+	return g.players
+end
+
 local function debt(res, from, to, copper)
 	if copper > 0 and from ~= to then
 		res.debts[#res.debts + 1] = { from = from, to = to, c = copper }
@@ -91,20 +111,23 @@ end
 G.order = { "deathroll", "highlow", "coinflip", "slots", "thugget", "guts", "acey", "blitz", "holdem" }
 
 G.types = {
-	-- Players roll in seat order; each roll is 1 to the one before. Whoever rolls
+	-- Players roll in turn; each roll is 1 to the one before. Whoever rolls
 	-- a 1 pays the player who rolled just before them (the last one to survive).
 	-- Protocol 10: older clients resolved it for two players only.
+	-- Protocol 19: the turn order is shuffled from the sealed rolls (G.TurnOrder).
 	deathroll = {
 		name = "Death Roll",
 		paramLabel = "Roll from",
-		minPlayers = 2, maxPlayers = 12, minProto = 10,
+		minPlayers = 2, maxPlayers = 12, minProto = 19,
 		defaultParam = deathStart,
 		describe = function(g)
 			return ("Death Roll from %d - whoever rolls 1 pays the last roller %s"):format(g.param, Money(g.wager))
 		end,
 		resolve = function(g, seed, res)
-			local p = g.players
+			local p = G.TurnOrder(g, seed)
 			local n = #p
+			res.order = p
+			if g.shuffle then res.log[#res.log + 1] = "Turn order (drawn from the sealed rolls): " .. ns.ShortList(p) end
 			local cur, turn = g.param, 1
 			local prev = n -- a 1 on the very first roll pays the last seat
 			for k = 1, 100000 do
@@ -621,7 +644,7 @@ function G.WorstText(g)
 end
 
 local RULES = {
-	deathroll = "Players take turns rolling in seat order. The first roll is 1 to the start number, and every roll after is 1 to the previous roll. Whoever rolls a 1 loses and pays the wager to the player who rolled just before them.\n\nClick ROLL on your turn. A turn rolls itself after 20 seconds.",
+	deathroll = "Players take turns rolling in an order drawn at random from the sealed rolls, so nobody (the house included) picks who goes first. The first roll is 1 to the start number, and every roll after is 1 to the previous roll. Whoever rolls a 1 loses and pays the wager to the player who rolled just before them.\n\nClick ROLL on your turn. A turn rolls itself after 20 seconds.",
 	highroll = "Everyone rolls 1 to the max roll. The highest roll wins and collects the wager from every other player. Tied players roll again.\n\nClick ROLL - your click reveals your sealed roll. It rolls itself after 40 seconds.",
 	highlow = "Everyone rolls from 1 up to the bet, counted in the biggest coin that makes the roll at least 100: a 250g bet rolls 1-250 (gold), a 10g bet rolls 1-1000 (silver), a 75s bet rolls 1-7500 (copper). The lowest roller pays the highest roller the difference: with a 10g bet, rolls of 812 and 289 mean 523s, paid as 5g 23s. Tied players roll again.\n\nClick ROLL - your click reveals your sealed roll. It rolls itself after 40 seconds.",
 	slots = "Everyone antes, then everyone plays at once: three spins each on your own machine. Grab the lever on the right and drag it down to spin (it pulls itself if you wait too long). Your best spin counts; the best spin at the table takes the pot.\n\nBest first: JACKPOT 7-7-7 > Triple BARs > Triple Bells > Triple Plums > Triple Lemons > Triple Cherries > a pair (7s best, Cherries lowest; the odd symbol breaks a tie) > mixed (the best symbols win).\n\nEqual best spins are settled by your next best, then your third. Still level? A sudden-death spin-off between the tied players.\n\nEvery spin is fixed by the sealed rolls before anyone clicks; the machine is weighted so triples and pairs come up often.",
@@ -629,7 +652,7 @@ local RULES = {
 	thugget = "Everyone antes and rolls at the same time. You get 5 dice and up to 3 rolls: click dice to hold them, then roll again or stand. Your dice stay hidden until the showdown. Best hand takes the pot (ties split; if nobody makes a hand, antes come back).\n\nHands, best first: Five of a Kind > Straight (1-5 or 2-6) > Four of a Kind > Full House > Small Straight (4 in a row) > Three of a Kind > Pair > nothing (0). Ties go to the higher dice, then the other dice.",
 	guts = "Everyone antes and gets 3 cards, then secretly chooses IN or OUT. Staying IN costs the stay-in bet on top of your ante. Out: you lose only your ante.\n\nIf only one player stays in, they take the pot. If several stay in, the best hand takes it all (exact ties split). If everyone drops, antes come back.\n\nHands, best first: Straight Flush > Three of a Kind > Straight > Flush > Pair > High Card. Equal hands compare the next-highest card, then the last one, so A-K-5 beats A-9-3. Only the same three ranks is a tie.",
 	holdem = "No-limit Texas Hold'em. Everyone buys in for the same amount and starts with 50 big blinds. The table plays the number of hands the house set (or until one player has all the chips); then each player's stack minus the buy-in goes on the ledger.\n\nTwo hole cards each, then the flop (3), turn and river. Make the best five-card hand from your two cards and the board. Blinds: small and big blind left of the button (heads-up, the button posts the small blind and acts first before the flop). Minimum bet is a big blind; a raise must be at least the last bet or raise. An all-in for less doesn't reopen the raising. Side pots are split by who put in how much.\n\nYou have the house's turn time to act (15 seconds unless the house set another); when time runs out you check if you can, otherwise you fold. Two timeouts in a row and you're sitting out (you still post blinds) until you click I'm back.\n\nHands, best first: Straight Flush > Four of a Kind > Full House > Flush > Straight > Three of a Kind > Two Pair > Pair > High Card. A-2-3-4-5 is the lowest straight. Ties split; an odd copper goes to the first winner left of the button.",
-	blitz = "Everyone antes once and starts with the table's lives (the house sets 1 to 3). Last player with a life left takes the pot.\n\nEach round you get three cards. Your score is your best total in ONE suit: Ace 11, King/Queen/Jack/10 count 10, others their number - up to 31. Three of a kind counts 30.5.\n\nOn your turn: click the deck (only you see the card) or the face-up pile to draw, then click one of your four cards to throw it away. You can't throw back the card you just took from the pile. Or click KNOCK instead of drawing when you think you're ahead: everyone else gets one more turn, then all hands are shown.\n\nHit 31 and it's a BLITZ: the round ends at once and everyone else loses a life.\n\nOtherwise the lowest hand loses a life (ties at the bottom all lose one). If the knocker is lowest, they lose two. If the deck runs out, hands are shown with no knocker.\n\nYou have 20 seconds for your first turn and 15 after. Run out of time and you draw from the deck and throw that card away; miss two turns in a row and you're out of the game.",
+	blitz = "Everyone antes once and starts with the table's lives (the house sets 1 to 3). Last player with a life left takes the pot.\n\nThe playing order is drawn at random from the sealed rolls when the game starts, and the first turn moves one seat round the table each round.\n\nEach round you get three cards. Your score is your best total in ONE suit: Ace 11, King/Queen/Jack/10 count 10, others their number - up to 31. Three of a kind counts 30.5.\n\nOn your turn: click the deck (only you see the card) or the face-up pile to draw, then click one of your four cards to throw it away. You can't throw back the card you just took from the pile. Or click KNOCK instead of drawing when you think you're ahead: everyone else gets one more turn, then all hands are shown.\n\nHit 31 and it's a BLITZ: the round ends at once and everyone else loses a life.\n\nOtherwise the lowest hand loses a life (ties at the bottom all lose one). If the knocker is lowest, they lose two. If the deck runs out, hands are shown with no knocker.\n\nYou have 20 seconds for your first turn and 15 after. Run out of time and you draw from the deck and throw that card away; miss two turns in a row and you're out of the game.",
 	acey = "Everyone antes once, then it's a knockout. Each round, every player still in gets two cards of their own, face up, and calls whether their third card will land IN between them or OUT. A card matching one of your two (the post) counts as OUT. Aces are high.\n\nDealt a pair? Call HIGHER or LOWER instead; a third card of the same rank is wrong either way. Two cards next to each other (a 7 and an 8): nothing is in between, so OUT always wins.\n\nAll the third cards turn over at once. Call it wrong and you're out. If nobody who called got it right, they all go again. The last player standing takes the pot.\n\nYou have 20 seconds to call in the first round and 10 seconds after that. No call in time and you're out. (If nobody calls at all, the table closes and the pot is split among the players still in.)",
 }
 function G.Rules(gtype) return RULES[gtype] or "" end

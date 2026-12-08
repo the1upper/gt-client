@@ -956,7 +956,7 @@ function UI:Refresh()
 	local sl, d = g.sl, g.dice
 	local seated = ns.IndexOf(g.players or {}, ns.me) and not g.watching
 	local sub
-	if g.phase == "aborted" then sub = "|cffff6161Table cancelled.|r"
+	if g.phase == "aborted" then sub = g.voided and "|cffff6161Table voided by the house - nothing goes on the ledger.|r" or "|cffff6161Table cancelled.|r"
 	elseif g.phase == "open" then sub = "Waiting for the house to start..."
 	elseif g.phase == "commit" or (g.phase == "reveal" and not sl) then sub = "Loading the machines..."
 	elseif sl and d and d.done then sub = "Finished"
@@ -1063,7 +1063,7 @@ function UI:Refresh()
 
 	-- result
 	local res = g.result
-	if res and d and d.done then
+	if res and d and d.done and not g.voided then
 		local delta = seated and (g.delta or 0) or nil
 		self.banner:SetText((res.summary or "") .. (delta and delta ~= 0 and ("   You " .. ns.WonLost(delta)) or ""))
 		if g.id and not g.review then self.pop:Play("slots:" .. g.id, delta, res.summary) end

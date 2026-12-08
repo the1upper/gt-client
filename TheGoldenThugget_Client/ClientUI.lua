@@ -395,12 +395,30 @@ end
 
 ---------------------------------------------------------------------------
 -- Your-turn alert: when the table needs you and its window is closed, a red
--- card at the top of the screen with a Show table button.
+-- card at the top of the screen with a Show table button. The same card stands
+-- in for a table window that would have opened while you were in combat.
+-- Games with one thing to do (Death Roll and High-Low: roll; Battle Slots:
+-- spin) get a button on the card to do it without opening the table.
 ---------------------------------------------------------------------------
+local ALERT_W, ALERT_W_QUICK = 320, 380
+
+-- label and action for the card's quick button, or nil
+function UI.QuickAction(g)
+	local C = ns.Client
+	if not g or g.watching or g.phase == "aborted" then return end
+	if (g.type == "deathroll" or g.type == "highlow") and C:CanRoll() then return "Roll", function() C:Roll() end end
+	if g.type == "slots" and C:CanSpin() then return "Spin", function() C:Spin() end end
+end
+
 function UI:TurnAlert()
 	local mine, deadline = UI.MyTurn()
-	local w = mine and UI.WindowFor(ns.Client.game)
-	local hidden = w and not (w.frame and w.frame:IsShown()) and ns.db.settings.turnAlerts ~= false
+	local g0 = ns.Client.game
+	local w0 = g0 and UI.WindowFor(g0)
+	local open0 = w0 and w0.frame and w0.frame:IsShown()
+	if open0 and g0.combatSkipped then g0.combatSkipped = nil end -- they've seen it
+	local skipped = g0 and g0.combatSkipped and w0 and not open0
+	local w = (mine or skipped) and w0
+	local hidden = w and not open0 and (skipped or ns.db.settings.turnAlerts ~= false)
 	local t = self.turnToast
 	if not hidden then
 		if t and t:IsShown() then t:Hide() end
@@ -408,7 +426,7 @@ function UI:TurnAlert()
 	end
 	if not t then
 		t = CreateFrame("Button", "GoldenThuggetTurnToast", UIParent, "BackdropTemplate")
-		t:SetSize(320, 58)
+		t:SetSize(ALERT_W, 58)
 		t:SetPoint("TOP", 0, -190)
 		t:SetFrameStrata("DIALOG")
 		t:SetToplevel(true)
@@ -424,6 +442,13 @@ function UI:TurnAlert()
 		t.show = W.Button(t, "Show table", 84, 26, "gold")
 		t.show:SetPoint("RIGHT", -10, 0)
 		t.show:SetScript("OnClick", function() t:Hide(); ns.Client:OpenTable() end)
+		t.quick = W.Button(t, "Roll", 64, 26, "gold")
+		t.quick:SetPoint("RIGHT", t.show, "LEFT", -6, 0)
+		t.quick:SetScript("OnClick", function()
+			local _, fn = UI.QuickAction(ns.Client.game)
+			if fn then fn() end
+			UI:TurnAlert()
+		end)
 		t:SetScript("OnClick", function() t:Hide(); ns.Client:OpenTable() end)
 		t:SetScript("OnUpdate", function(self)
 			local pulse = math.abs(math.sin(GetTime() * 3))
@@ -433,9 +458,25 @@ function UI:TurnAlert()
 	end
 	local g = ns.Client.game
 	t.icon:SetGame(g.type)
-	t.title:SetText("Your turn - " .. ns.Games.types[g.type].name)
-	local left = deadline and math.max(0, math.ceil(deadline - GetTime()))
-	t.detail:SetText(left and ((left <= 5 and "|cffff6161" or "") .. left .. "s left|r") or "The table is waiting on you")
+	local quick = mine and UI.QuickAction(g)
+	t.quick:SetShown(quick and true or false)
+	if quick then t.quick:SetText(quick) end
+	t:SetWidth(quick and ALERT_W_QUICK or ALERT_W)
+	t.title:SetWidth(quick and 160 or 170)
+	t.detail:SetWidth(quick and 160 or 170)
+	if not mine then
+		t.title:SetText(ns.Games.types[g.type].name)
+		t.detail:SetText("Table minimized while in combat")
+	else
+		t.title:SetText("Your turn - " .. ns.Games.types[g.type].name)
+		local left = deadline and math.max(0, math.ceil(deadline - GetTime()))
+		local what = ""
+		-- Death Roll: what you're rolling (the window would show the last roll)
+		local d = g.dice
+		local r = g.type == "deathroll" and d and d.turn and d.rolls[d.turn]
+		if r then what = ("Roll 1-%d  "):format(r.max) end
+		t.detail:SetText(what .. (left and ((left <= 5 and "|cffff6161" or "") .. left .. "s left|r") or "The table is waiting on you"))
+	end
 	if not t:IsShown() then
 		t:Show()
 	end
@@ -472,7 +513,10 @@ function UI:TurnPop()
 	if key == self.popKey then return end
 	self.popKey = key
 	local w = UI.WindowFor(g)
-	if w and not (w.frame and w.frame:IsShown()) then ns.Client:OpenTable() end
+	if w and not (w.frame and w.frame:IsShown()) then
+		-- in combat the red card shows instead (TurnAlert), even with your-turn cards off
+		if ns.Client.InCombat() then g.combatSkipped = true else ns.Client:OpenTable() end
+	end
 end
 
 function UI:ShowTableWindow()

@@ -101,7 +101,7 @@ function UI:Build()
 	self.sub:SetWidth(420)
 	self.timer = W.Text(f, 16, C_.text, "OUTLINE")
 	self.timer:SetPoint("TOPRIGHT", -40, -16)
-	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	local close = W.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -4, -4)
 	self.rules = W.RulesButton(f, function() local g = ns.Client.game; return g and g.type end)
 	self.rules:SetPoint("TOPRIGHT", -14, -36)
@@ -246,7 +246,7 @@ end
 function UI:RevealAll()
 	local g = ns.Client.game
 	if not g or not g.dice then return 0 end
-	self:Open()
+	ns.Client:AutoOpen(self)
 	sync(g)
 	local rolls = g.dice.rolls
 	if #rolls == 0 then self:Refresh(); return 0.5 end
@@ -278,7 +278,7 @@ end
 function UI:Land(value, max)
 	local g = ns.Client.game
 	if not (g and self.frame) then return end
-	self:Open()
+	ns.Client:AutoOpen(self)
 	sync(g)
 	land(value, max)
 	self:Refresh()
@@ -312,7 +312,7 @@ function UI:ShowRoll(k)
 	local g = ns.Client.game
 	local d = g and g.dice
 	if not d or not d.rolls[k] then return 0 end
-	self:Open()
+	ns.Client:AutoOpen(self)
 	sync(g)
 	if self.revealed < k - 1 then self.revealed = k - 1 end -- missed ones appear at once
 	local r = d.rolls[k]
@@ -767,7 +767,7 @@ end
 function UI:Flip(c)
 	local g = ns.Client.game
 	if not g then return 0 end
-	self:Open()
+	ns.Client:AutoOpen(self)
 	sync(g)
 	self:SetCoinMode(true)
 	coin.face, coin.t0 = c.face, GetTime()

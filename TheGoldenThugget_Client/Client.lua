@@ -87,7 +87,7 @@ end
 -- Your own table (played or watched) is the most accurate source for its row
 function C:SyncTables()
 	local g = self.game
-	if not (g and g.id and g.type) or g.review then return end
+	if not (g and g.id and g.type) or g.review or g.id == self.cleared then return end
 	local r = self:TrackTable(g.id, g)
 	if #(g.players or {}) > 0 then r.players = g.players end
 	if g.watching then r.watched = true elseif ns.IndexOf(g.players or {}, ns.me) then r.mine = true end
@@ -175,6 +175,18 @@ function C:OpenTable()
 	else ns.DiceUI:Open() end
 end
 
+-- The game wants window w up (the table started, someone rolled...). Each table
+-- opens its window by itself once; if you close it after that, only your own turn
+-- (ClientUI:TurnPop) or you brings it back. Open() itself always shows.
+function C:AutoOpen(w)
+	local g = self.game
+	if w == ns.DiceUI and g and g.type == "slots" and ns.SlotsUI then w = ns.SlotsUI end
+	w:Build()
+	if g and g.autoOpened and not w.frame:IsShown() then return end
+	if g then g.autoOpened = true end
+	w:Open()
+end
+
 ---------------------------------------------------------------------------
 -- host / cache
 ---------------------------------------------------------------------------
@@ -210,11 +222,28 @@ function C:ToHost(msg, route)
 		return false
 	end
 	route = route or (self.game and self.game.route) or self.lastRoute
-	-- guild / group: answer on the same route. Whisper and Channel tables: whisper the
-	-- house (Forever never delivers addon messages sent to a chat channel).
-	if route and route ~= "WHISPER" and route ~= "CHANNEL" and ns.Comm:SendRoute(msg, route) then return true end
+	-- guild / group: answer on the same route. Whisper and Everyone tables: whisper the house.
+	if (route == "GUILD" or route == "GROUP") and ns.Comm:SendRoute(msg, route) then return true end
 	ns.Comm:SendTo(msg, host)
 	return true
+end
+
+-- Checking in: the house can only whisper players it knows are around, so every
+-- client tells it - at login, every couple of minutes, and when the house asks (HEY).
+-- HI^proto^version^guild^1 : 1 = just logged in (nothing heard yet)
+local CHECK_EVERY, CHECK_OFFLINE = 120, 300
+function C:CheckIn(first)
+	local host = self:Host()
+	if not host or host == ns.me then return end
+	self.checkedAt = GetTime()
+	ns.Comm:SendTo(J("HI", ns.PROTO, ns.version, ((GetGuildInfo and GetGuildInfo("player")) or ""):gsub("[%^~]", "") .. "", first and 1 or 0), host, true)
+end
+
+function C:CheckInDue(now)
+	local off = ns.Comm.offline[self:Host() or ""]
+	-- the house was offline when we last knocked: knock less often (it calls when it's back)
+	local every = (off and off >= (self.checkedAt or 0)) and CHECK_OFFLINE or CHECK_EVERY
+	return self.checkedAt and now - self.checkedAt >= every
 end
 
 ---------------------------------------------------------------------------
@@ -564,7 +593,7 @@ local function hushed(fn)
 	for _, ui in ipairs({ ns.CardUI, ns.HandUI, ns.DiceUI, ns.ClientUI, ns.HoldemUI, ns.SlotsUI, ns.BlitzUI }) do
 		for k, v in pairs(ui) do if type(v) == "function" then stub(ui, k) end end
 	end
-	stub(C, "CloseTableSoon"); stub(C, "RequestLedger"); stub(C, "ToHost"); stub(C, "SyncTables")
+	stub(C, "CloseTableSoon"); stub(C, "RequestLedger"); stub(C, "ToHost"); stub(C, "SyncTables"); stub(C, "AutoOpen")
 	ns.hush = true
 	local ok, err = pcall(fn)
 	ns.hush = nil
@@ -634,11 +663,13 @@ H.ANN = function(sender, f, via)
 		id = id, type = gtype, wager = tonumber(f[4]) or 0, param = tonumber(f[5]) or 2,
 		route = f[6] ~= "" and f[6] or ns.RouteFromVia(via), count = tonumber(f[7]) or 0,
 		max = tonumber(f[8]) or 2, seen = GetTime(), direct = (via == "WHISPER" or via == "BN") and f[6] == "WHISPER",
-		whispered = (via == "WHISPER" or via == "BN"),
+		whispered = (via == "WHISPER" or via == "BN") or f[6] == "EVERYONE",
 		minProto = tonumber(f[9]) or 0, houseVersion = f[10], limit = tonumber(f[11]) or 0, hands = tonumber(f[12]) or 1,
 		live = f[13] == "live", watchers = tonumber(f[14]) or 0, test = f[15] == "1" or nil,
 	}
 	a.outdated = ns.PROTO < a.minProto
+	-- tell the house we heard, so it can stop telling us
+	if a.route == "EVERYONE" and not a.live and via ~= "LOCAL" then ns.Comm:SendTo(J("GOT", id), sender, true) end
 	if a.houseVersion and a.houseVersion ~= "" then C.houseVersion = a.houseVersion end
 	local tr = C:TrackTable(id, a)
 	tr.seenAt = GetTime()
@@ -655,7 +686,7 @@ H.ANN = function(sender, f, via)
 	if isNew and not (g and g.id == id) then
 		local text = ns.TestTag(a) .. ns.Games.types[gtype].describe(a)
 		-- a table just opened: everyone it reaches hears the thugget (window open or not)
-		if not a.live then ns.Sound.Play("table_open") end
+		if not a.live and ns.Sound.Enabled("table_open") then ns.Sound.PlayNow("table_open", false, tonumber(f[16])) end
 		if a.direct then
 			ns.Notify(ns.Short(sender) .. " invites you: " .. text .. ". |cffffd100/gt join|r")
 		elseif sender ~= ns.me then
@@ -666,13 +697,29 @@ H.ANN = function(sender, f, via)
 	refresh()
 end
 
+-- RLC : the house cleared its table history
+H.RLC = function()
+	local g = C.game
+	local last = g and C.tables[g.id]
+	if last and (last.status == "closed" or last.status == "cancelled") then C.cleared = g.id end -- don't list it again
+	for id, r in pairs(C.tables) do
+		if r.status == "closed" or r.status == "cancelled" then C.tables[id] = nil end
+	end
+	refresh()
+end
+
+-- HEY : the house just came online and wants to know who's around
+H.HEY = function()
+	C_Timer.After(0.2 + math.random() * 2.8, function() C:CheckIn(true) end)
+end
+
 -- WOK^id^open|live^players : the house added you as a watcher
 H.WOK = function(sender, f)
 	local g = C.game
 	if not (g and g.watching and g.id == f[2]) then return end
 	g.players = ns.List(f[4])
 	g.touched, g.wok = GetTime(), true
-	if f[3] == "open" and ns.Games.types[g.type].kind ~= "cards" and ns.DiceUI then ns.DiceUI:Open() end
+	if f[3] == "open" and ns.Games.types[g.type].kind ~= "cards" and ns.DiceUI then C:AutoOpen(ns.DiceUI) end
 	refresh()
 end
 
@@ -718,7 +765,7 @@ H.LOCK = function(sender, f)
 		g.touched, g.lockedAt = GetTime(), GetTime()
 		ns.Sound.TableStart(g.type)
 		ns.Print("Watching: " .. ns.ShortList(roster) .. ".")
-		if ns.Games.types[g.type].kind ~= "cards" and ns.DiceUI then ns.DiceUI:Open() end
+		if ns.Games.types[g.type].kind ~= "cards" and ns.DiceUI then C:AutoOpen(ns.DiceUI) end
 		if g.pendingCmts then local p = g.pendingCmts; g.pendingCmts = nil; H.CMTS(sender, p) end
 		return refresh()
 	end
@@ -738,14 +785,14 @@ H.LOCK = function(sender, f)
 		-- you call it: your HEADS/TAILS is sealed with your roll, so nothing goes out until you pick
 		g.awaitCall, g.callDeadline = true, GetTime() + C.CALL_TIME
 		ns.Notify(("You call it! Click |cffffd100Heads|r or |cffffd100Tails|r (picks for you in %ds)."):format(C.CALL_TIME))
-		if ns.DiceUI then ns.DiceUI:Open() end
+		if ns.DiceUI then C:AutoOpen(ns.DiceUI) end
 		return refresh()
 	end
 	g.secret = ns.NewSecret()
 	g.myCommit = ns.CommitHash(id, ns.me, g.secret)
 	C:ToHost(J("CMT", id, g.myCommit))
 	ns.Print("Table locked: " .. ns.ShortList(roster) .. (g.type == "coinflip" and "." or ". Rolling..."))
-	if g.type == "coinflip" and ns.DiceUI then ns.DiceUI:Open() end
+	if g.type == "coinflip" and ns.DiceUI then C:AutoOpen(ns.DiceUI) end
 	refresh()
 end
 
@@ -793,8 +840,10 @@ H.CMTS = function(sender, f)
 		g.revealedAt = GetTime()
 	end
 	-- sealed rolls open straight away; the result is fixed before anyone clicks Roll
-	C:ToHost(J("SEC", g.id, g.secret)) -- resending is harmless
-	if ns.DiceUI and ns.Games.types[g.type].kind ~= "cards" then ns.DiceUI:Open() end
+	-- Always whispered: the secrets unlock everyone's private cards, so on guild and
+	-- group tables they must never go out where others can read them.
+	C:ToHost(J("SEC", g.id, g.secret), "WHISPER") -- resending is harmless
+	if ns.DiceUI and ns.Games.types[g.type].kind ~= "cards" then C:AutoOpen(ns.DiceUI) end
 	if g.pendingRes then
 		local p = g.pendingRes
 		g.pendingRes = nil
@@ -842,7 +891,7 @@ H.RES = function(sender, f)
 	while #mine > 200 do table.remove(mine, 1) end
 	g.delta = delta
 	g.dice = { rolls = res.rolls or {}, shown = 0, sent = {} }
-	if ns.DiceUI then ns.DiceUI:Open() end
+	if ns.DiceUI then C:AutoOpen(ns.DiceUI) end
 	if res.slots then
 		-- Battle Slots: three spins each, everyone at once
 		g.sl = { spun = {}, mine = 0 }
@@ -851,7 +900,7 @@ H.RES = function(sender, f)
 			g.sl.deadline = GetTime() + C.AUTO_SPIN + 8 -- a little longer for the first pull
 			ns.Notify(("Battle Slots: grab the lever and drag it down! Three spins (it pulls itself after %ds)."):format(C.AUTO_SPIN))
 		end
-		if ns.SlotsUI then ns.SlotsUI:Open() end
+		if ns.SlotsUI then C:AutoOpen(ns.SlotsUI) end
 		if g.pendingSPR then local p = g.pendingSPR; g.pendingSPR = nil; H.SPR(sender, p) end
 	elseif res.coin then
 		-- Coin Flip: toss it, then the result once it has settled
@@ -1280,7 +1329,9 @@ function C:OnMessage(sender, f, via)
 		ns.Print("Following the house: " .. ns.Short(sender) .. ". (/gt host <First Last> to change)")
 	end
 	if sender ~= host then return false end
-	if via ~= "WHISPER" and via ~= "BN" and via ~= "LOCAL" then self.lastRoute = ns.RouteFromVia(via) end
+	-- (an Everyone table's guild messages don't make it a guild table)
+	local lobby = f[1] == "HEY" or f[1] == "RLC" or f[1] == "CLOSE" or (f[1] == "ANN" and f[6] == "EVERYONE")
+	if via ~= "WHISPER" and via ~= "BN" and via ~= "LOCAL" and not lobby then self.lastRoute = ns.RouteFromVia(via) end
 	h(sender, f, via)
 	return true
 end
@@ -1307,6 +1358,7 @@ function C:Init()
 	C_Timer.NewTicker(1, function()
 		local now = GetTime()
 		local changed = false
+		if C:CheckInDue(now) then C:CheckIn() end
 		for id, a in pairs(C.lobby) do
 			-- whispered announcements aren't repeated, so they stay until locked/cancelled
 			if now - a.seen > ((a.whispered and not a.live) and 900 or (a.live and 120) or LOBBY_TTL) then
@@ -1374,6 +1426,7 @@ function C:Init()
 		if changed then refresh() end
 	end)
 
+	C_Timer.After(4 + math.random() * 2, function() C:CheckIn(true) end)
 	C_Timer.After(8, function() C:RequestLedger(true) end)
 
 	-- at a mailbox: offer to fill in the payment

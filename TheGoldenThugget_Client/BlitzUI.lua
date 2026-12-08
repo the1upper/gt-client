@@ -72,7 +72,7 @@ function UI:Build()
 	W.Fit(self.sub, 470, 1)
 	self.timer = W.Text(f, 18, C_.text, "OUTLINE")
 	self.timer:SetPoint("TOPRIGHT", -44, -16)
-	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	local close = W.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -4, -4)
 	self.rules = W.RulesButton(f, function() return "blitz" end)
 	self.rules:SetPoint("TOPRIGHT", -90, -16)
@@ -283,7 +283,8 @@ end
 function UI:Deal()
 	local g, c, b = state()
 	if not b then return end
-	self:Open()
+	ns.Client:AutoOpen(self)
+	if not self.frame:IsShown() then return end -- you closed it
 	self:Refresh()
 	local delay = 0
 	for i, p in ipairs(others(g, c)) do

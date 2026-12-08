@@ -1,5 +1,6 @@
 -- The Golden Thugget: Comm — addon messaging that works regardless of where players stand.
---   GUILD / GROUP (party or raid) / CHANNEL (custom chat channel) are broadcast routes.
+--   GUILD / GROUP (party or raid) are broadcast routes. "Everyone" tables are a guild
+--   message plus a whisper to each player who has checked in with the house (Host.lua).
 --   Direct messages go over Battle.net game data when the target is a BNet friend
 --   (works cross-realm), otherwise addon WHISPER (same or connected realm).
 local _, ns = ...
@@ -98,178 +99,46 @@ local function enqueue(msg, chat, target, bnid, low)
 end
 
 ---------------------------------------------------------------------------
--- Custom channel
--- WoW Forever accepts addon messages sent *to* a custom channel but never
--- delivers them. So the channel is only used to see who's in it (a hidden
--- channel the addon joins by itself); messages go to each member as whispers.
+-- Housekeeping
 ---------------------------------------------------------------------------
-local members, listStarted = {}, 0
-
-local function chanName() return ns.db.settings.channel end
-local function isOurs(...)
-	local want = chanName():lower()
-	for i = 1, select("#", ...) do
-		local v = select(i, ...)
-		if type(v) == "string" then
-			local base = v:lower():gsub("^%d+%.%s*", "")
-			if base == want then return true end
-		end
-	end
-	return false
-end
-
-function Comm:ChannelId()
-	local id = GetChannelName(chanName())
-	if id and id > 0 then return id end
-end
-
-local function hideFromChat()
-	for i = 1, (NUM_CHAT_WINDOWS or 10) do
-		local cf = _G["ChatFrame" .. i]
-		if cf and ChatFrame_RemoveChannel then pcall(ChatFrame_RemoveChannel, cf, chanName()) end
-	end
-end
-
--- Channel numbers go to the lowest free slot, and WoW joins General (/1),
--- Trade and LocalDefense a few seconds after login. Joining ours first would
--- push General off /1, so we join once slot 1 belongs to another channel -
--- or 20 seconds after login whatever happens (the channel always gets joined).
--- (pure, so it can be tested: list = { [id] = name } of joined channels)
-local JOIN_BY = 20
-function Comm.ChannelSlotOK(list, ours, sinceLogin)
-	ours = (ours or ""):lower()
-	local first = list[1]
-	if first and first:lower():gsub("^%d+%.%s*", "") ~= ours then return true end
-	return (sinceLogin or 0) >= JOIN_BY
-end
-
-local loginAt = GetTime and GetTime() or 0
-local function joinedChannels()
-	local list = {}
-	if not GetChannelList then return list end
-	-- (id, name, disabled) triples - or (id, name) pairs on some clients
-	local t = { GetChannelList() }
-	local i = 1
-	while i <= #t do
-		if type(t[i]) == "number" and type(t[i + 1]) == "string" then
-			list[t[i]] = t[i + 1]
-			i = i + 2
-		else
-			i = i + 1
-		end
-	end
-	return list
-end
-local function isOurs(name) return name:lower():gsub("^%d+%.%s*", "") == chanName():lower() end
-
-function Comm:EnsureChannel()
-	local id = self:ChannelId()
-	if id then return id end
-	if not Comm.ChannelSlotOK(joinedChannels(), chanName(), GetTime() - loginAt) then return nil end
-	pcall(JoinTemporaryChannel, chanName())
-	C_Timer.After(1, hideFromChat)
-	C_Timer.After(2, function() Comm:RefreshMembers() end)
-	return self:ChannelId()
-end
-
--- Right at login: if WoW put us back in our channel before General (nothing
--- else joined yet), step out so General can take /1 - we rejoin after it.
-function Comm:LoginChannelOrder()
-	if not self:ChannelId() then return end
-	for _, name in pairs(joinedChannels()) do
-		if not isOurs(name) then return end -- others already here (a /reload): leave it be
-	end
-	pcall(LeaveChannelByName, chanName())
-	wipe(members)
-end
-
--- Ours on /1 with General pushed down (from an older version): we stay in the
--- channel and say once how to get General back on /1.
-function Comm:CheckChannelSlot()
-	if self:ChannelId() ~= 1 or self.slotTipShown then return end
-	for cid, name in pairs(joinedChannels()) do
-		if cid ~= 1 and not isOurs(name) then
-			self.slotTipShown = true
-			return ns.Print("The casino's hidden channel is on /1 this session, pushing General down - log out and back in and General is /1 again.")
+-- Versions before 3.29 kept everyone in a hidden chat channel. Custom channels are
+-- unreliable on WoW Forever (they get stuck), so it's gone: step out if WoW still
+-- has us in it.
+function Comm:LeaveOldChannel()
+	if not (GetChannelName and LeaveChannelByName) then return end
+	local seen = {}
+	for _, name in ipairs({ "GoldenThugget", ns.db.settings.channel or "GoldenThugget" }) do
+		if not seen[name:lower()] then
+			seen[name:lower()] = true
+			local id = GetChannelName(name)
+			if id and id > 0 then pcall(LeaveChannelByName, name) end
 		end
 	end
 end
 
-function Comm:LeaveChannel()
-	if self:ChannelId() then pcall(LeaveChannelByName, chanName()) end
-	wipe(members)
-end
-
-function Comm:RefreshMembers()
-	if not self:ChannelId() or not ListChannelByName then return end
-	listStarted = GetTime()
-	pcall(ListChannelByName, chanName())
-end
-
--- Everyone else currently in the casino channel
-function Comm:ChannelMembers()
-	local t = {}
-	for n in pairs(members) do if n ~= ns.me then t[#t + 1] = n end end
-	table.sort(t)
-	return t
-end
-
-local function addMember(raw)
-	local n = raw and raw:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^[%*@%+]+", "")
-	n = n and ns.Full(n)
-	if n then members[n] = true end
-end
-
-local function initChannel()
-	-- member list replies (may arrive in several chunks)
-	ns.On("CHAT_MSG_CHANNEL_LIST", function(text, _, _, ...)
-		if not isOurs(...) then return end
-		if GetTime() - listStarted > 3 then listStarted = GetTime() end
-		if GetTime() - (Comm.lastListReset or 0) > 3 then wipe(members); Comm.lastListReset = GetTime() end
-		for entry in (text or ""):gmatch("[^,]+") do addMember(entry) end
-		if Comm.onMembers then Comm.onMembers() end
+-- "No player named 'X' is currently playing.": X is offline. When our addon just
+-- whispered X that line is noise (an offline house, a player who logged out), so
+-- it's noted and kept out of chat.
+local function initOffline()
+	if not ERR_CHAT_PLAYER_NOT_FOUND_S then return end
+	local pat = "^" .. ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.+)", 1) .. "$"
+	local function ours(msg)
+		if issecretvalue and issecretvalue(msg) then return end
+		local who = type(msg) == "string" and msg:match(pat)
+		if not who then return end
+		local full = ns.Full(who)
+		local t = whispered[who] or (full and whispered[full])
+		if t and GetTime() - t < 15 then
+			if full then Comm.offline[full] = GetTime() end
+			return full or who
+		end
+	end
+	ns.On("CHAT_MSG_SYSTEM", function(msg)
+		local who = ours(msg)
+		if who and Comm.onOffline then Comm.onOffline(who) end
 	end)
-	ns.On("CHAT_MSG_CHANNEL_JOIN", function(_, who, _, ...)
-		if isOurs(...) then addMember(who); if Comm.onMembers then Comm.onMembers() end end
-	end)
-	ns.On("CHAT_MSG_CHANNEL_LEAVE", function(_, who, _, ...)
-		if isOurs(...) then local n = ns.Full(who); if n then members[n] = nil end end
-	end)
-	-- keep the channel's housekeeping out of the chat window
-	if ChatFrame_AddMessageEventFilter then
-		local function filter(_, _, ...)
-			if isOurs(select(4, ...), select(9, ...)) then return true end
-		end
-		for _, e in ipairs({ "CHAT_MSG_CHANNEL_LIST", "CHAT_MSG_CHANNEL_NOTICE", "CHAT_MSG_CHANNEL_NOTICE_USER",
-			"CHAT_MSG_CHANNEL_JOIN", "CHAT_MSG_CHANNEL_LEAVE" }) do
-			pcall(ChatFrame_AddMessageEventFilter, e, filter)
-		end
-	end
-	-- hide "No player named 'X' is currently playing." when X is someone our addon
-	-- just whispered (e.g. asking an offline house for the ledger at login)
-	if ChatFrame_AddMessageEventFilter and ERR_CHAT_PLAYER_NOT_FOUND_S then
-		local pat = "^" .. ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0"):gsub("%%s", "(.+)", 1) .. "$"
-		pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_SYSTEM", function(_, _, msg)
-			local who = type(msg) == "string" and msg:match(pat)
-			if not who then return end
-			local full = ns.Full(who)
-			local t = whispered[who] or (full and whispered[full])
-			if t and GetTime() - t < 15 then
-				if full then Comm.offline[full] = GetTime() end
-				return true
-			end
-		end)
-	end
-	loginAt = GetTime()
-	Comm:LoginChannelOrder()
-	C_Timer.After(10, function() Comm:CheckChannelSlot() end)
-	-- join once General has /1 (checked every few seconds until we're in)
-	local joinTicker, tries = nil, 0
-	joinTicker = C_Timer.NewTicker(4, function()
-		tries = tries + 1
-		if Comm:ChannelId() or Comm:EnsureChannel() or tries > 75 then joinTicker:Cancel() end
-	end)
-	C_Timer.NewTicker(60, function() Comm:RefreshMembers() end)
+	local add = ChatFrame_AddMessageEventFilter or (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter)
+	if add then pcall(add, "CHAT_MSG_SYSTEM", function(_, _, msg) if ours(msg) then return true end end) end
 end
 
 ---------------------------------------------------------------------------
@@ -338,10 +207,6 @@ function Comm:SendRoute(msg, route, low)
 		elseif IsInGroup() then chat = "PARTY" end
 		if not chat then return false end
 		enqueue(msg, chat, nil, nil, low)
-	elseif route == "CHANNEL" then
-		-- channel addon messages are never delivered on Forever: whisper each member
-		if not self:EnsureChannel() then return false end
-		for _, p in ipairs(self:ChannelMembers()) do self:SendTo(msg, p, low) end
 	else
 		return false
 	end
@@ -351,7 +216,6 @@ end
 function Comm:RouteAvailable(route)
 	if route == "GUILD" then return IsInGuild() end
 	if route == "GROUP" then return IsInGroup() or IsInRaid() end
-	if route == "CHANNEL" then return self:EnsureChannel() ~= nil end
 	return true
 end
 
@@ -408,6 +272,6 @@ function Comm:Init()
 		end
 	end)
 
-	-- be in the casino channel so the house can find us
-	initChannel()
+	initOffline()
+	for _, t in ipairs({ 3, 12, 30 }) do C_Timer.After(t, function() Comm:LeaveOldChannel() end) end
 end

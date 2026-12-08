@@ -118,13 +118,25 @@ function S.Pick(e, event, roll)
 	return takes[i]
 end
 
-function S.PlayNow(event, force)
+-- The new-table clip is picked once, by the house, and travels in the announcement
+-- as a number so everyone hears the same one: the regular takes, then the long ones.
+local function clips(event)
+	local e, t = S.EVENTS[event], {}
+	for _, list in ipairs({ e.takes or {}, e.long or {}, e.funny or {} }) do
+		for _, f in ipairs(list) do t[#t + 1] = f end
+	end
+	return t
+end
+function S.PickNumber(event) return ns.IndexOf(clips(event), S.Pick(S.EVENTS[event], event)) end
+
+-- clip: which one to play (a number from PickNumber); nil or unknown = pick our own
+function S.PlayNow(event, force, clip)
 	local e = S.EVENTS[event]
 	if not e or (not force and not S.Enabled(event)) then return false end
 	local now = GetTime()
 	if not force and last[event] and now - last[event] < (e.gap or 0.05) then return false end
 	last[event] = now
-	local file = S.Pick(e, event)
+	local file = clip and clips(event)[clip] or S.Pick(e, event)
 	if file and PlaySoundFile then
 		local ok, willPlay = pcall(PlaySoundFile, DIR .. file .. ".ogg", channel())
 		if ok and willPlay then return true end

@@ -82,7 +82,7 @@ function UI:Build()
 	self.sub:SetWidth(440)
 	self.timer = W.Text(f, 16, C_.text, "OUTLINE")
 	self.timer:SetPoint("TOPRIGHT", -40, -16)
-	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	local close = W.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -4, -4)
 	self.rules = W.RulesButton(f, function() return "thugget" end)
 	self.rules:SetPoint("TOPRIGHT", -14, -36)
@@ -227,7 +227,8 @@ function UI:Land()
 end
 
 function UI:Showdown()
-	self:Open()
+	ns.Client:AutoOpen(self)
+	if not self.frame:IsShown() then return end -- you closed it
 	local c = ns.Client.game.cards
 	local i = 0
 	for _, p in ipairs(c.seats) do

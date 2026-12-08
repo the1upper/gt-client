@@ -224,6 +224,15 @@ function W.ResetPositions()
 	end
 end
 
+-- The standard X close box, but it hides its window directly. The template's own
+-- click goes through HideUIPanel, which WoW blocks in combat for addon windows
+-- (ADDON_ACTION_BLOCKED), so the window wouldn't close until combat ended.
+function W.CloseButton(f)
+	local b = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	b:SetScript("OnClick", function() f:Hide() end)
+	return b
+end
+
 -- Casino window: header band with crest, title and subtitle. Content starts at y = -84.
 function W.Window(globalName, title, subtitle, w, h)
 	local f = CreateFrame("Frame", globalName, UIParent, "BackdropTemplate")
@@ -263,7 +272,7 @@ function W.Window(globalName, title, subtitle, w, h)
 	st:SetText(subtitle or "")
 	f.title, f.subtitle = t, st
 
-	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	local close = W.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -4, -4)
 	return f
 end

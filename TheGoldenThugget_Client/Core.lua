@@ -19,10 +19,10 @@ end
 ns.name = addonName
 ns.isHostBuild = addonName:find("_Host", 1, true) ~= nil
 ns.MEDIA = "Interface\\AddOns\\" .. addonName .. "\\Media\\"
-ns.version = "3.28.1"
+ns.version = "3.29.1"
 -- Protocol version: bumped whenever clients and the house must match.
 -- The house refuses clients below its minimum and tells them to update.
-ns.PROTO = 17 -- 17: test tables (TEST tag, nothing on the ledger); 8: spectators, live table listings; 9: Texas Hold'em; 10: multi-player Death Roll, High-Low coin; 11: Coin Flip; 12: knockout Acey-Deucey; 13: Acey no-call is out; 14: Battle Slots; 15: double or nothing; 16: 31 Blitz
+ns.PROTO = 18 -- 18: Everyone tables, secrets whispered to the house; 17: test tables (TEST tag, nothing on the ledger); 8: spectators, live table listings; 9: Texas Hold'em; 10: multi-player Death Roll, High-Low coin; 11: Coin Flip; 12: knockout Acey-Deucey; 13: Acey no-call is out; 14: Battle Slots; 15: double or nothing; 16: 31 Blitz
 _G.GoldenThugget = ns
 
 local floor, abs = math.floor, math.abs
@@ -178,6 +178,21 @@ function ns.CoinLetters(text)
 		local u = ICON_LETTER[kind]
 		return u and ("|cff" .. ns.COIN_COLOR[u] .. n .. u .. "|r") or n
 	end))
+end
+
+-- Money pictures back to letters, for text that's stored or sent ("|" can't
+-- travel in addon messages). Also repairs summaries that already lost their
+-- "|"s on the way ("1TInterface\MoneyFrame\UI-GoldIcon:0:0:2:0t" -> "1g").
+local COIN_LETTER = { Gold = "g", Silver = "s", Copper = "c" }
+function ns.UnCoin(s)
+	s = tostring(s or "")
+	s = s:gsub("|T[^|]-UI%-(%a+)Icon[^|]-|t", function(k) return COIN_LETTER[k] or "" end)
+	s = s:gsub("|T.-|t", "")
+	s = s:gsub("TInterface\\MoneyFrame\\UI%-(%a+)Icon[%d:]*t", function(k) return COIN_LETTER[k] or "" end)
+	-- cut off mid-picture when it was saved (summaries are kept to 180 letters)
+	s = s:gsub("TInterface\\MoneyFrame\\UI%-(%a+)Icon[%d:]*$", function(k) return COIN_LETTER[k] or "" end)
+	s = s:gsub("T?I?n?t?e?r?f?a?c?e?\\[^,;]*$", "")
+	return s
 end
 
 function ns.ColorCoins(text)
@@ -384,11 +399,11 @@ end
 function ns.RouteFromVia(via)
 	if via == "WHISPER" or via == "BN" then return "WHISPER" end
 	if via == "GUILD" or via == "OFFICER" then return "GUILD" end
-	if via == "CHANNEL" then return "CHANNEL" end
 	return "GROUP"
 end
 
-ns.ROUTE_LABEL = { GUILD = "Guild", GROUP = "Party/Raid", CHANNEL = "Channel", WHISPER = "Whisper/BNet" }
+-- (CHANNEL: old tables in the recent list, from before Everyone replaced it)
+ns.ROUTE_LABEL = { EVERYONE = "Everyone", GUILD = "Guild", GROUP = "Party/Raid", CHANNEL = "Channel", WHISPER = "Whisper/BNet" }
 
 local counter = 0
 function ns.NewSecret()
@@ -442,7 +457,6 @@ end
 ---------------------------------------------------------------------------
 local DEFAULTS = {
 	host = "Toilet Bowl",   -- the house: only its tables and ledger are trusted (/gt host to change)
-	channel = "GoldenThugget",
 	quiet = false,          -- true: only your turns, results and warnings go to chat
 	alerts = true,          -- pop-up card when the house opens (or starts) a table and /gt is closed
 	minimap = true,         -- the GT button on the minimap (/gt minimap)
@@ -483,7 +497,6 @@ local HELP = {
 	"|cffffd100/gt table|r - show/hide the table window,  |cffffd100/gt quiet|r - quiet chat on/off,  |cffffd100/gt alerts|r - table pop-ups on/off,  |cffffd100/gt minimap|r - minimap button on/off,  |cffffd100/gt watch|r - watch the newest table",
 	"|cffffd100/gt sound|r - all sounds on/off (|cffffd100/gt sound test|r plays each one, |cffffd100/gt sound rare|r the rare ones),  |cffffd100/gt coins|r - coin icons or g/s/c letters for money,  |cffffd100/gt resetpos|r - put every Golden Thugget window back in the middle",
 	"|cffffd100/gt host <First Last>|r - set which player is the house (only their tables/ledger are trusted)",
-	"|cffffd100/gt channel <name>|r - custom channel name (must match the host's)",
 	"|cffffd100/gt speedtest <First Last>|r - measure how fast addon whispers get through to another character (both need v3.14.2+; the full-size phase needs v3.14.3)",
 }
 
@@ -562,17 +575,13 @@ local function slash(msg)
 		if a[2] then
 			ns.db.settings.host = ns.TakeName(a, 2)
 			ns.Print("Host set to " .. ns.db.settings.host .. ".")
+			C:CheckIn(true)
 			C:RequestLedger(true)
 		else
 			ns.Print("Host: " .. (ns.db.settings.host or "not set (first host you hear is trusted)"))
 		end
 	elseif cmd == "channel" then
-		if a[2] then
-			ns.Comm:LeaveChannel()
-			ns.db.settings.channel = a[2]
-			ns.Comm:EnsureChannel()
-		end
-		ns.Print("Custom channel: " .. ns.db.settings.channel)
+		ns.Print("The casino channel is gone: the addon checks in with the house by itself now. Nothing to set up.")
 	else
 		ns.Print("Unknown command. /gt help")
 	end

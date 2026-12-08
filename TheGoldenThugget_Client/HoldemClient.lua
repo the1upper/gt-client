@@ -203,7 +203,7 @@ local function install()
 		if sb ~= he.sb or bb ~= he.bb then flag(c, "the blinds don't match the buy-in.") end
 		-- seat order and the first button are drawn from the seed: re-checked at the audit
 		g.touched = GetTime()
-		if ns.HoldemUI then ns.HoldemUI:Open() end
+		if ns.HoldemUI then ns.Client:AutoOpen(ns.HoldemUI) end
 		refresh()
 	end
 

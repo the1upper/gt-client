@@ -193,7 +193,7 @@ function UI:Build()
 	W.Fit(self.sub, 420, 1)
 	self.timer = W.Text(f, 16, C_.text, "OUTLINE")
 	self.timer:SetPoint("TOPRIGHT", -40, -14)
-	local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
+	local close = W.CloseButton(f)
 	close:SetPoint("TOPRIGHT", -4, -4)
 	self.rules = W.RulesButton(f, function() return "slots" end)
 	self.rules:SetPoint("TOPRIGHT", -80, -14)
@@ -677,7 +677,7 @@ end
 function UI:SpinMine(k)
 	local g = ns.Client.game
 	if not g then return 0 end
-	self:Open()
+	ns.Client:AutoOpen(self)
 	sync(g)
 	local sp = spinsOf(g, ns.me)
 	if not sp then return 0 end
@@ -706,7 +706,7 @@ end
 function UI:Finale()
 	local g = ns.Client.game
 	if not (g and g.result and g.result.slots) then return 0 end
-	self:Open()
+	ns.Client:AutoOpen(self)
 	sync(g)
 	for _, p in ipairs(g.players) do st.revealed[p] = 3 end
 	local bonus = g.result.slots.bonus or {}

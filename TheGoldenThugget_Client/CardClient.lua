@@ -267,12 +267,12 @@ local function install()
 			ns.Print(("%s is starting: %s."):format(ns.Games.types[g.type].name, ns.ShortList(seats)))
 			local ui = ns.Games.types[g.type].ui
 			if ui == "hand" then
-				if ns.HandUI then ns.HandUI:Open() end
+				if ns.HandUI then ns.Client:AutoOpen(ns.HandUI) end
 			elseif ui == "holdem" then
-				if ns.HoldemUI then ns.HoldemUI:Open() end -- filled in when the house sends HTABLE
+				if ns.HoldemUI then ns.Client:AutoOpen(ns.HoldemUI) end -- filled in when the house sends HTABLE
 			elseif ui == "blitz" then
-				if ns.BlitzUI then ns.BlitzUI:Open() end
-			elseif ns.CardUI then ns.CardUI:Open() end
+				if ns.BlitzUI then ns.Client:AutoOpen(ns.BlitzUI) end
+			elseif ns.CardUI then ns.Client:AutoOpen(ns.CardUI) end
 		else
 			g.cards.seats = seats
 		end

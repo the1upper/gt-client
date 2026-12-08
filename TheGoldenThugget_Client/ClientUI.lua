@@ -248,6 +248,7 @@ function UI:Build()
 	card.detail:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -7)
 	card.detail:SetWidth(WIDTH - 210)
 	card.detail:SetSpacing(3)
+	if card.detail.SetMaxLines then card.detail:SetMaxLines(3) end
 	card.a = UI.Slot(card, 112, 26)
 	card.a:SetPoint("TOPRIGHT", -12, -14)
 	card.b = UI.Slot(card, 112, 24)
@@ -461,6 +462,19 @@ function UI:TurnSounds()
 	end
 end
 
+-- Your turn starts and you've closed the table window: bring it back, once per
+-- turn (close it again and the your-turn card takes over).
+function UI:TurnPop()
+	local mine, deadline = UI.MyTurn()
+	if not mine then return end
+	local g = ns.Client.game
+	local key = (g.id or "?") .. ":" .. tostring(deadline)
+	if key == self.popKey then return end
+	self.popKey = key
+	local w = UI.WindowFor(g)
+	if w and not (w.frame and w.frame:IsShown()) then ns.Client:OpenTable() end
+end
+
 function UI:ShowTableWindow()
 	local g = ns.Client.game
 	local def = g and ns.Games.types[g.type]
@@ -478,6 +492,9 @@ end
 -- you didn't join starts, a shorter one offers to watch it.
 ---------------------------------------------------------------------------
 local JOIN_TOAST, WATCH_TOAST = 30, 15
+-- card width; the text gets what the icon (56), Join button and close box leave
+local TOAST_W = 380
+local TOAST_TEXT = TOAST_W - 56 - 112
 
 function UI:Toast(a, watch)
 	if ns.db.settings[watch and "watchAlerts" or "alerts"] == false then return end
@@ -485,21 +502,21 @@ function UI:Toast(a, watch)
 	local t = self.toast
 	if not t then
 		t = CreateFrame("Frame", "GoldenThuggetToast", UIParent, "BackdropTemplate")
-		t:SetSize(380, 64)
+		t:SetSize(TOAST_W, 64)
 		t:SetPoint("TOP", 0, -120)
 		t:SetFrameStrata("DIALOG")
 		t:SetToplevel(true)
 		-- everything sits on the panel: a child frame draws over its parent's text
-		local pnl = W.Panel(t, 380, 64)
+		local pnl = W.Panel(t, TOAST_W, 64)
 		pnl:SetAllPoints()
 		t.icon = UI.GameIcon(pnl, 34)
 		t.icon:SetPoint("LEFT", 12, 0)
 		t.title = W.Text(pnl, 13, C_.gold)
 		t.title:SetPoint("TOPLEFT", 56, -12)
-		t.title:SetWidth(214)
+		t.title:SetWidth(TOAST_TEXT)
 		t.detail = W.Text(pnl, 11, C_.muted)
 		t.detail:SetPoint("TOPLEFT", t.title, "BOTTOMLEFT", 0, -4)
-		t.detail:SetWidth(214)
+		t.detail:SetWidth(TOAST_TEXT)
 		t.join = W.Button(pnl, "Join", 64, 24, "gold")
 		t.join:SetPoint("RIGHT", -34, 0)
 		t.join:SetScript("OnClick", function()
@@ -518,7 +535,7 @@ function UI:Toast(a, watch)
 		t.bar:SetColorTexture(C_.gold[1], C_.gold[2], C_.gold[3], 0.9)
 		t:SetScript("OnUpdate", function(self)
 			local left = math.max(0, 1 - (GetTime() - (self.shownAt or 0)) / (self.dur or JOIN_TOAST))
-			self.bar:SetWidth(math.max(1, 378 * left))
+			self.bar:SetWidth(math.max(1, (TOAST_W - 2) * left))
 		end)
 		self.toast = t
 	end
@@ -538,13 +555,13 @@ function UI:Toast(a, watch)
 		local block = ns.Client:JoinBlock(a)
 		local seats = a.max and ("   |cff9e948a%d/%d seated|r"):format(a.count or 0, a.max) or ""
 		t.detail:SetText(block and "|cffff6161" .. (a.outdated and "Update needed" or "Over your credit limit") .. "|r"
-			or a.test and ("Test table - no gold changes hands%s"):format(seats)
+			or a.test and ("|cffff6161TEST|r%s"):format(seats)
 			or ("Max loss %s%s%s"):format(ns.Money(ns.Games.WorstCase(a)), ns.Games.PerHand(a) and " a hand" or "", seats))
 		t.join:SetText("Join")
 		t.join:SetEnabled(not block)
 	end
-	W.Fit(t.title, 214, 1)
-	W.Fit(t.detail, 214, 1)
+	W.Fit(t.title, TOAST_TEXT, 1)
+	W.Fit(t.detail, TOAST_TEXT, 1)
 	t:Show()
 	t.shownAt = GetTime()
 	local at = t.shownAt
@@ -663,17 +680,64 @@ function UI:Detail(r, full)
 		if full and #r.players > 0 then line = line .. "\nPlayers: " .. ns.ShortList(r.players) end
 		return line
 	elseif r.status == "closed" then
-		local res = r.summary and ("|cff59d959" .. r.summary:gsub("^%l", string.upper) .. "|r") or "Finished"
+		local plain = r.summary and ns.UnCoin(r.summary):gsub("^%l", string.upper)
+		-- one line on the big card: a long result would push the rest out of the box
+		local res = plain and (full and self:FitResult(plain, WIDTH - 210) or UI.ColorResult(plain)) or "Finished"
 		local you = (r.mine and r.delta) and (r.delta == 0 and "You broke even" or ("You " .. ns.WonLost(r.delta)))
 			or (r.mine and "You played") or (r.watched and "|cff9e948awatched|r") or nil
 		if full then
-			return res .. "\n" .. route .. ((#r.players > 0) and (SEP .. ns.ShortList(r.players)) or "") ..
+			-- three short lines: result / where, how many, when / you
+			local n = #r.players
+			return res .. "\n" .. route .. (n > 0 and (SEP .. n .. (n == 1 and " player" or " players")) or "") ..
 				SEP .. ago(r.endedAt) .. (you and ("\n" .. you) or "")
 		end
 		return (you and (you .. SEP) or "") .. res .. SEP .. ago(r.endedAt)
 	else
 		return "Cancelled" .. (r.reason and (": " .. r.reason) or "") .. SEP .. ago(r.endedAt)
 	end
+end
+
+-- a table's result: each "Name +3g" part green, each "Name -1g" part red,
+-- anything else in the normal text colour (coin pictures kept)
+local GREEN, RED, PLAIN = "|cff59d959", "|cffff6161", "|cffece3cc"
+function UI.ColorResult(text)
+	local parts = {}
+	for part in (text .. ","):gmatch("%s*([^,]+),") do
+		local col = part:find("%s%+%d") and GREEN or part:find("%s%-%d") and RED or PLAIN
+		parts[#parts + 1] = col .. ns.ColorCoins(part):gsub("|cffffffff", col):gsub("|r", "|r" .. col) .. "|r"
+	end
+	return table.concat(parts, PLAIN .. ", |r")
+end
+
+-- the coloured result, cut to fit one line of the given width (whole
+-- "Name +3g" parts dropped from the end, then "..."), measured with the card's font
+function UI:FitResult(plain, width)
+	local m = self.measure
+	if not m and self.top then
+		m = self.top:CreateFontString(nil, "ARTWORK")
+		local font, size, flags = self.top.detail:GetFont()
+		if font then m:SetFont(font, size, flags) end
+		m:Hide()
+		self.measure = m
+	end
+	local text = UI.ColorResult(plain)
+	if not m then return text end
+	local function fits(t) m:SetText(t); return m:GetStringWidth() <= width end
+	if fits(text) then return text end
+	local parts = {}
+	for part in (plain .. ","):gmatch("%s*([^,]+),") do parts[#parts + 1] = part end
+	while #parts > 1 do
+		table.remove(parts)
+		local t = UI.ColorResult(table.concat(parts, ", ") .. " ...")
+		if fits(t) then return t end
+	end
+	local p = parts[1] or plain
+	while #p > 4 do
+		p = p:sub(1, #p - 2)
+		local t = UI.ColorResult(p .. "...")
+		if fits(t) then return t end
+	end
+	return UI.ColorResult(p .. "...")
 end
 
 function UI:FillTable(w, r, full)
@@ -745,12 +809,12 @@ function UI:Refresh()
 		for i = #lines, 1, -1 do self.hist:AddMessage(ns.ColorCoins(lines[i])) end -- host sends newest first
 	else
 		for _, m in ipairs(C:MyGames()) do -- local record of your own tables, oldest first
-			self.hist:AddMessage("|cff9e948a" .. date("%m/%d %H:%M", m.t) .. "|r  " .. (m.summary or ""))
+			self.hist:AddMessage("|cff9e948a" .. date("%m/%d %H:%M", m.t) .. "|r  " .. ns.ColorCoins(ns.UnCoin(m.summary or "")))
 		end
 	end
 end
 
 function UI:Init()
 	table.insert(ns.logSinks, function(msg) UI:Log(msg) end)
-	C_Timer.NewTicker(0.25, function() UI:TurnAlert(); UI:TurnSounds() end)
+	C_Timer.NewTicker(0.25, function() UI:TurnSounds(); UI:TurnPop(); UI:TurnAlert() end)
 end

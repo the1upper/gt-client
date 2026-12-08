@@ -164,20 +164,11 @@ function UI:Build()
 		if v == "" then return end
 		S().host = v
 		ns.Print("Host set to " .. v .. ".")
+		ns.Client:CheckIn(true)
 		ns.Client:RequestLedger(true)
 	end, "The player who runs the casino. Only their tables and ledger are trusted (/gt host).")
 	hf:SetPoint("TOPLEFT", R, y)
 	fields[#fields + 1] = hf
-	y = y - 32
-	local cf = field(f, "Channel", 180, function() return S().channel end, function(v)
-		if v == "" or v:find("%s") then return end
-		ns.Comm:LeaveChannel()
-		S().channel = v
-		ns.Comm:EnsureChannel()
-		ns.Print("Custom channel: " .. v)
-	end, "Must match the house's channel (/gt channel).")
-	cf:SetPoint("TOPLEFT", R, y)
-	fields[#fields + 1] = cf
 
 	------------------------------------------------ the house (host build only)
 	if house then

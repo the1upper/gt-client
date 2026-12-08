@@ -362,9 +362,13 @@ function C:Join(id)
 	end
 	local a
 	if id and id ~= "" then a = self.lobby[id] else
-		for _, x in pairs(self.lobby) do if not a or x.seen > a.seen then a = x end end
+		for _, x in pairs(self.lobby) do if not x.live and (not a or x.seen > a.seen) then a = x end end
 	end
 	if not a then return ns.Print("No open table from the house right now.") end
+	if a.live then
+		if ns.ClientUI and ns.ClientUI.HideToast then ns.ClientUI:HideToast(a.id) end
+		return ns.Notify("That table has already started. You can watch it from the Tables tab instead.")
+	end
 	local block = self:JoinBlock(a)
 	if block then return ns.Notify(block) end
 	self.game = {
@@ -669,7 +673,8 @@ end
 H.ANN = function(sender, f, via)
 	local id, gtype = f[2], f[3]
 	if not ns.Games.types[gtype] then return end
-	local isNew = not C.lobby[id]
+	local prev = C.lobby[id]
+	local isNew = not prev
 	local a = {
 		id = id, type = gtype, wager = tonumber(f[4]) or 0, param = tonumber(f[5]) or 2,
 		route = f[6] ~= "" and f[6] or ns.RouteFromVia(via), count = tonumber(f[7]) or 0,
@@ -690,6 +695,18 @@ H.ANN = function(sender, f, via)
 	end
 	-- a table in progress that you're playing at isn't something to watch
 	if a.live and C.game and C.game.id == id and not C.game.watching then return end
+	-- An open table just started. Players not seated at an Everyone or Whisper table
+	-- never get its LOCK, only this "live" announcement, so its Join card goes now
+	-- (Join on it would wait on a table that can't take you); a Watch card takes its place.
+	if a.live and prev and not prev.live then
+		if ns.ClientUI.HideToast then ns.ClientUI:HideToast(id) end
+		if sender ~= ns.me and not C:Active() then
+			a.players = a.players or prev.players
+			C.started = C.started or {}
+			C.started[id] = a
+			if ns.ClientUI.Toast then ns.ClientUI:Toast(a, true) end
+		end
+	end
 	if a.live then isNew = false end -- only new open tables get announced
 	C.lobby[id] = a
 	local g = C.game

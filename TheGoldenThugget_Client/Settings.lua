@@ -127,7 +127,7 @@ function UI:Build()
 	y = y - 22
 	for _, o in ipairs({
 		{ "alerts", "New table card", "Join button, 30s, when a table opens" },
-		{ "watchAlerts", "Game starting card", "Watch button, 15s, for tables you skipped" },
+		{ "watchAlerts", "Game starting card", "An open Join card turns into Watch when the table starts" },
 		{ "turnAlerts", "Your-turn card", "Your move while the table window is closed" },
 	}) do
 		local key = o[1]

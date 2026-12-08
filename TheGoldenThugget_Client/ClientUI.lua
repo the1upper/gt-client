@@ -613,6 +613,26 @@ function UI:Toast(a, watch)
 	if watch then ns.Sound.Play("invite") end -- (a new table's sound plays when it's announced)
 end
 
+-- The table on the Join card just started. a: the table to offer to watch, or
+-- nil (you're seated, busy, or it's yours). A Join card still up becomes a Watch
+-- card in place: same countdown, same time left. A card already closed stays closed.
+function UI:ToastStarted(id, a)
+	local t = self.toast
+	if not (t and t:IsShown() and t.id == id) or t.watch then return end
+	if not a or ns.db.settings.watchAlerts == false or a.outdated then return t:Hide() end
+	local def = ns.Games.types[a.type]
+	if not def then return t:Hide() end
+	t.watch = true
+	local stake = ns.Money(a.wager) .. (def.wagerLabel and (" " .. def.wagerLabel:lower()) or def.kind == "cards" and " ante" or "")
+	t.title:SetText(("%sStarted: %s  %s"):format(ns.TestTag(a), def.name, stake))
+	local n = a.count or (a.players and #a.players) or 0
+	t.detail:SetText(("%d player%s - come watch"):format(n, n == 1 and "" or "s"))
+	t.join:SetText("Watch")
+	t.join:SetEnabled(true)
+	W.Fit(t.title, TOAST_TEXT, 1)
+	W.Fit(t.detail, TOAST_TEXT, 1)
+end
+
 function UI:HideToast(id)
 	if self.toast and (not id or self.toast.id == id) then self.toast:Hide() end
 end

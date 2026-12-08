@@ -696,16 +696,14 @@ H.ANN = function(sender, f, via)
 	-- a table in progress that you're playing at isn't something to watch
 	if a.live and C.game and C.game.id == id and not C.game.watching then return end
 	-- An open table just started. Players not seated at an Everyone or Whisper table
-	-- never get its LOCK, only this "live" announcement, so its Join card goes now
-	-- (Join on it would wait on a table that can't take you); a Watch card takes its place.
+	-- never get its LOCK, only this "live" announcement, so its Join card can't stay
+	-- (Join on it would wait on a table that can't take you): if it's still up it
+	-- becomes a Watch card, keeping its time left. No new card otherwise.
 	if a.live and prev and not prev.live then
-		if ns.ClientUI.HideToast then ns.ClientUI:HideToast(id) end
-		if sender ~= ns.me and not C:Active() then
-			a.players = a.players or prev.players
-			C.started = C.started or {}
-			C.started[id] = a
-			if ns.ClientUI.Toast then ns.ClientUI:Toast(a, true) end
-		end
+		a.players = a.players or prev.players
+		C.started = C.started or {}
+		C.started[id] = a
+		if ns.ClientUI.ToastStarted then ns.ClientUI:ToastStarted(id, (sender ~= ns.me and not C:Active()) and a or nil) end
 	end
 	if a.live then isNew = false end -- only new open tables get announced
 	C.lobby[id] = a
@@ -775,14 +773,15 @@ H.LOCK = function(sender, f)
 	C:SetTableStatus(tr, "live")
 	local was = C.lobby[id]
 	C.lobby[id] = nil
-	if ns.ClientUI.HideToast then ns.ClientUI:HideToast(id) end
-	-- a table you saw open but didn't join just started: offer to watch it
-	if was and sender ~= ns.me and not ns.IndexOf(roster, ns.me) and not C:Active() then
+	-- a table you saw open but didn't join just started: its Join card, if still
+	-- up, becomes a Watch card (same time left); otherwise no card
+	local watchable = was and sender ~= ns.me and not ns.IndexOf(roster, ns.me) and not C:Active()
+	if watchable then
 		was.live, was.count, was.players, was.seen = true, #roster, roster, GetTime()
 		C.started = C.started or {}
 		C.started[id] = was
-		if ns.ClientUI.Toast then ns.ClientUI:Toast(was, true) end
 	end
+	if ns.ClientUI.ToastStarted then ns.ClientUI:ToastStarted(id, watchable and was or nil) end
 	local g = C.game
 	if not (g and g.id == id and g.phase == "open") then refresh() return end
 	-- field 8: the turn order is drawn from the sealed rolls (Games.TurnOrder)
